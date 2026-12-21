@@ -1,0 +1,122 @@
+name: docker-build
+
+# Builds every platform on its own native runner via docker/github-builder
+# (amd64 on ubuntu, arm64 on ubuntu-arm) and pushes one multi-arch image to GHCR.
+#
+# Usage, from another repo:
+#   jobs:
+#     image:
+#       uses: janthoXO/.github/.github/workflows/docker-build.yml@main
+#       permissions:
+#         contents: read
+#         packages: write
+#         id-token: write   # keyless signing of the attestations
+#
+# A called workflow only gets the permissions its calling job grants.
+
+on:
+  workflow_call:
+    inputs:
+      image:
+        description: "Full image name without tag. Defaults to ghcr.io/<owner>/<repo><image-suffix>"
+        type: string
+        required: false
+        default: ""
+      image-suffix:
+        description: "Appended to the default image name, for repos that ship several images (e.g. -api, /server)"
+        type: string
+        required: false
+        default: ""
+      context:
+        description: "Build context"
+        type: string
+        required: false
+        default: "."
+      file:
+        description: "Path to the Dockerfile (defaults to <context>/Dockerfile)"
+        type: string
+        required: false
+        default: ""
+      target:
+        description: "Dockerfile stage to build"
+        type: string
+        required: false
+        default: ""
+      platforms:
+        description: "Comma-separated target platforms"
+        type: string
+        required: false
+        default: "linux/amd64,linux/arm64"
+      build-args:
+        description: "Newline-separated build args (KEY=value)"
+        type: string
+        required: false
+        default: ""
+      tags:
+        description: "docker/metadata-action tag rules"
+        type: string
+        required: false
+        default: |
+          type=raw,value=latest,enable={{is_default_branch}}
+          type=ref,event=branch
+          type=semver,pattern={{version}}
+          type=sha
+      push:
+        description: "true, false, or auto (push everywhere except pull requests)"
+        type: string
+        required: false
+        default: "auto"
+      sbom:
+        description: "Attach an SBOM attestation"
+        type: boolean
+        required: false
+        default: true
+      cache:
+        description: "Use the GitHub Actions layer cache"
+        type: boolean
+        required: false
+        default: true
+    secrets:
+      build-secrets:
+        description: "YAML mapping of BuildKit secret IDs to values"
+        required: false
+    outputs:
+      meta-json:
+        description: "docker/metadata-action JSON (tags, labels)"
+        value: ${{ jobs.build.outputs.meta-json }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    # Docker documents only the major tag for this.
+    uses: docker/github-builder/.github/workflows/build.yml@v1
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    with:
+      output: image
+      push: ${{ inputs.push == 'true' || (inputs.push == 'auto' && github.event_name != 'pull_request') }}
+      context: ${{ inputs.context }}
+      file: ${{ inputs.file }}
+      target: ${{ inputs.target }}
+      platforms: ${{ inputs.platforms }}
+      build-args: ${{ inputs.build-args }}
+      # metadata-action lowercases, GHCR needs it.
+      meta-images: ${{ inputs.image != '' && inputs.image || format('ghcr.io/{0}{1}', github.repository, inputs.image-suffix) }}
+      meta-tags: ${{ inputs.tags }}
+      set-meta-labels: true
+      set-meta-annotations: true
+      sbom: ${{ inputs.sbom }}
+      cache: ${{ inputs.cache }}
+      cache-mode: max
+      # Default scope is shared by every image of a repo; scope by image name instead.
+      cache-scope: ${{ inputs.image != '' && inputs.image || format('ghcr.io/{0}{1}', github.repository, inputs.image-suffix) }}
+    secrets:
+      registry-auths: |
+        - registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      build-secrets: ${{ secrets.build-secrets }}
